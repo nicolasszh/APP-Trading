@@ -277,6 +277,7 @@ function econs(a,c){const R=a.rules,best=Math.max(0,...c.days.map(x=>x[1]));if(!
 const passOk=(a,c)=>!!c.goal&&c.bal>=c.goal&&econs(a,c).ok,dlab=a=>a.rules.dlab||(a.stage==='funded'&&a.rules.days?'winning':'trading');
 const active=()=>data.accounts.filter(a=>a.status==='active');
 const label=a=>a.status==='passed'?['Passed','g']:a.status==='blown'?['Blown','b']:a.status==='closed'?['Clos','']:a.stage==='funded'?['Funded','g']:['Eval',''];
+const dayFull=x=>!!(x&&((x.note||'').trim()||x.shots?.length||Object.keys(x.obs||{}).length||x.rules?.length));
 const note=d=>data.days.find(x=>x.id===d)||{id:d,note:'',shots:[],rules:[]},hasNote=d=>{const x=data.days.find(x=>x.id===d);return!!(x&&(x.note||x.shots?.length||Object.keys(x.obs||{}).length))};
 const noInv=()=>data.money.filter(m=>m.kind==='out'&&m.eur>0&&!data.docs.some(d=>d.money===m.id));
 /* Rappels : ce qui reste à compléter */
@@ -324,8 +325,8 @@ tableau(){
  <section class="card"><h2>À compléter</h2>${todoHtml()}</section>
  <section class="card"><h2>Marge avant le plancher</h2>${ac.length?ac.map(a=>{const c=acct(a);return`<button class="lrow" data-act="go" data-v="comptes"><span><span>${esc(a.firm+' '+a.name)}</span><b class="num">${usd(c.room,0)}</b></span>${meterOf(a,c)}</button>`}).join(''):'<p class="mut">Aucun compte actif.</p>'}</section></div></div>`},
 journal(){
- const ts=trades(),by=group(ts,tday),q=S.q.toLowerCase();if(!S.day)S.day=[...by.keys(),...data.days.map(d=>d.id)].sort().at(-1)||today();
- const all=[...new Set([...by.keys(),...data.days.map(d=>d.id),S.day])].sort().reverse(),i0=all.indexOf(S.day),d=note(S.day),dt=by.get(S.day)||[],tot=sum(dt,pnl);
+ const ts=trades(),by=group(ts,tday),q=S.q.toLowerCase();if(!S.day)S.day=[...by.keys(),...data.days.filter(x=>dayFull(x)).map(d=>d.id)].sort().at(-1)||today();
+ const all=[...new Set([...by.keys(),...data.days.filter(x=>dayFull(x)).map(d=>d.id),S.day])].sort().reverse(),i0=all.indexOf(S.day),d=note(S.day),dt=by.get(S.day)||[],tot=sum(dt,pnl);
  const hit=all.filter(k=>!q||[fd(k,{dateStyle:'full'}),note(k).note,...Object.values(note(k).obs||{}).flatMap(o=>o.steps.flatMap(s=>[s.title,s.mood,...s.blocks.map(b=>b.txt||'')])),...(by.get(k)||[]).flatMap(t=>[...(t.conf||[]),t.note,t.sym])].join(' ').toLowerCase().includes(q));
  const rs=[...new Set([...cfg().rules,...(d.rules||[]).map(r=>r.q)])];
  return`<div class="head"><div><button class="btn ic" data-act="day" data-d="${all[i0+1]||''}" ${all[i0+1]?'':'disabled'} aria-label="Jour précédent">${ic('l')}</button><button class="btn ic" data-act="day" data-d="${all[i0-1]||''}" ${i0>0?'':'disabled'} aria-label="Jour suivant">${ic('r')}</button><h1 style="margin-left:8px">${long(S.day)}</h1></div><div>${S.day!==today()?`<button class="btn" data-act="day" data-d="${today()}">Aujourd'hui</button>`:''}${impBtn()}<button class="btn pri" data-act="new" data-k="trades">Nouveau trade</button></div></div>
@@ -506,7 +507,7 @@ function delAccount(id,all){const a=byId(id);if(!a)return;const bk={a:clone(a),t
 /* ============ actions ============ */
 let tt;function toast(m,undo){const t=$('#toast'),d=$('#dlg');t.textContent=m;if(undo){const b=document.createElement('button');b.textContent='Annuler';b.onclick=()=>{undo();t.hidden=true};t.append(b)}(d.open?d:document.body).append(t);t.hidden=false;clearTimeout(tt);tt=setTimeout(()=>t.hidden=true,undo?7000:4500)}
 let nt=null;const flushNote=()=>{if(nt){clearTimeout(nt.t);const f=nt.f;nt=null;f()}};
-function setDay(id,p,q){put('days',{...clone(note(id)),...p,id},q)}
+function setDay(id,p,q){const n={...clone(note(id)),...p,id};if(!dayFull(n)){if(data.days.some(x=>x.id===id))rm('days',id,q);return}put('days',n,q)}
 async function addShots(fs){const id=S.day;fs=[...fs].filter(f=>f.type.startsWith('image/'));if(!fs.length)return;flushNote();toast('Envoi de la capture…');for(const f of fs){try{const r=await sendFile(f);flushNote();setDay(id,{shots:[...(note(id).shots||[]),{...r,name:f.name}]},true)}catch(e){toast(errText(e));again();return}}toast('Capture ajoutée.');again()}
 function again(){const a=document.activeElement,id=a?.id,p=a?.selectionStart,st=a?.scrollTop;render();const e=(id==='note'||id==='obsta')&&$('#'+id);if(e){e.focus({preventScroll:true});e.setSelectionRange(p,p);e.scrollTop=st}}
 function go(v){flushNote();S.view=v;if(location.hash.slice(1)!==v)location.hash=v;render();scrollTo(0,0)}
