@@ -152,7 +152,7 @@ textarea.note{border-color:transparent;border-radius:16px;background:var(--card)
 <script>
 'use strict';
 {
-const APP_VERSION = '3.5';
+const APP_VERSION = '3.6';
 
 /* ============ outils ============ */
 const $=s=>document.querySelector(s),view=$('#view');
@@ -233,15 +233,20 @@ function stats(ts){const w=ts.filter(t=>res(t)>0),l=ts.filter(t=>res(t)<0),W=sum
 function ledger(){const o=[],t=today();data.money.forEach(m=>{if(m.kind==='in'){if(m.eur!=null&&m.eur!=='')o.push({...m,date:m.recv||m.date});return}if(!m.rec){o.push(m);return}
  const s=D(m.date);for(let i=0;i<240;i++){const d=new Date(s.getFullYear(),s.getMonth()+i,1);d.setDate(Math.min(s.getDate(),new Date(d.getFullYear(),d.getMonth()+1,0).getDate()));const k=iso(d);if(k>t||m.until&&k>m.until)break;o.push({...m,date:k})}});return o.sort((a,b)=>b.date.localeCompare(a.date))}
 /* Solde et plancher d'un compte. Le plancher EOD suit la meilleure clôture, ne redescend jamais, puis se bloque. */
-function acct(a,extra,skip){const R=a.rules,size=+a.size,lockAt=R.lock==null?Infinity:size+ +R.lock,from=a.base?.date||'',ev=new Map,at=d=>ev.get(d)||ev.set(d,{t:[],w:[]}).get(d);
+/* dernière journée clôturée : la séance se termine à 17 h, heure de New York. Le plancher EOD ne bouge qu'à ce moment-là */
+let nyNow=()=>new Date().toLocaleString('sv-SE',{timeZone:'America/New_York'});
+const closedDay=()=>{const n=nyNow(),d=n.slice(0,10);return n.slice(11,16)>='17:00'?d:add(d,-1)};
+function acct(a,extra,skip){const done=closedDay();let next=0;const R=a.rules,size=+a.size,lockAt=R.lock==null?Infinity:size+ +R.lock,from=a.base?.date||'',ev=new Map,at=d=>ev.get(d)||ev.set(d,{t:[],w:[]}).get(d);
  data.trades.forEach(t=>{if(a.id in(t.ac||{})&&tday(t)>=from)at(tday(t)).t.push(t)});
  [...data.money.filter(m=>m.kind==='in'&&m.acc===a.id&&m.id!==skip),...(extra?[extra]:[])].forEach(m=>{if(m.date>=from)at(m.date).w.push(m)});
  let bal=+(a.base?.bal??size),fl=+(a.base?.floor??size-R.dd),p=0,hit='',cyc=[],pays=0,last='';const days=[];
  [...ev.keys()].sort().forEach(d=>{const e=ev.get(d);let dp=0;e.t.sort((x,y)=>okey(x).localeCompare(okey(y))).forEach(t=>{const v=+t.ac[a.id]||0;bal+=v;dp+=v;if(!hit&&bal<=fl)hit=d});p+=dp;
   if(e.t.length){cyc.push(dp);days.push([d,dp])}
-  if(R.ddt!=='static')fl=Math.max(fl,Math.min(lockAt,bal-R.dd));
+  if(R.ddt!=='static'){const f=Math.max(fl,Math.min(lockAt,bal-R.dd));if(d<=done)fl=f;else next=f>fl?f:0}
   e.w.forEach(m=>{bal=m.after!=null&&m.after!==''?+m.after:bal-(+m.gross||0);if(m.floorAfter!=null&&m.floorAfter!=='')fl=+m.floorAfter;else if(R.plock&&lockAt<Infinity)fl=Math.max(fl,lockAt);cyc=[];pays++;last=d})});
- return{bal,fl,p,hit,cyc,pays,last,days,room:bal-fl,locked:fl>=lockAt,goal:a.stage==='eval'&&R.target?size+ +R.target:0}}
+ return{bal,fl,p,hit,cyc,pays,last,days,room:bal-fl,locked:fl>=lockAt,next:next>fl?next:0,base:a.stage==='eval'&&R.target?size+ +R.target:0,goal:a.stage==='eval'&&R.target?size+goalOf(R,days):0}}
+/* Profit Target réel d'une éval : si le meilleur jour est trop gros, la consistency repousse l'objectif */
+const goalOf=(R,days)=>Math.max(+R.target,R.econs?Math.round(Math.max(0,...days.map(x=>x[1]))/(R.econs/100)*100)/100:0);
 function chain(a){const o=[a];let x=a;while(x?.parent&&(x=byId(x.parent))&&!o.includes(x))o.push(x);return o}
 function cost(a){const c=chain(a).map(x=>x.id),L=ledger();return{out:sum(L.filter(m=>m.kind==='out'&&c.includes(m.acc)),m=>m.eur),got:sum(L.filter(m=>m.kind==='in'&&c.includes(m.acc)),m=>m.eur)}}
 /* Conditions de payout d'un compte Funded */
@@ -260,7 +265,7 @@ const noInv=()=>data.money.filter(m=>m.kind==='out'&&m.eur>0&&!data.docs.some(d=
 /* Rappels : ce qui reste à compléter */
 function todo(){const o=[],b=(t,act,x='')=>`<button class="btn low" data-act="${act}" ${x}>${t}</button>`;
  data.accounts.forEach(a=>{const q=`data-acc="${esc(a.id)}"`,n=esc(a.firm+' '+a.name);(a.due||[]).forEach(k=>{const t={activation:'Frais d\'activation',reset:'Prix du reset'}[k]||'Prix d\'achat';o.push([`${t} de <b>${n}</b> à renseigner${a.dueUsd?.[k]?` <span class="mut">(${nf(a.dueUsd[k],2)} $ au checkout)</span>`:''}`,b('Renseigner','due',`${q} data-k="${k}"`)+b('Rien à payer','nodue',`${q} data-k="${k}"`)])});
-  if(a.status!=='active')return;const c=acct(a);if(c.hit)o.push([`<b>${n}</b> a touché son plancher estimé le ${short(c.hit)}`,b('Marquer Blown','blown',q)]);else if(c.goal&&c.bal>=c.goal){const e=econs(a,c);o.push(e.ok?[`<b>${n}</b> a atteint son Profit Target`,b('Éval réussie','pass',q)]:[`<b>${n}</b> : Profit Target atteint, mais consistency à <b class="dn">${pct(e.v)}</b>. Encore <b>${usd(e.need,0)}</b> de profit.`,''])}});
+  if(a.status!=='active')return;const c=acct(a);if(c.hit)o.push([`<b>${n}</b> a touché son plancher estimé le ${short(c.hit)}`,b('Marquer Blown','blown',q)]);else if(c.base&&c.bal>=c.base){const e=econs(a,c);o.push(e.ok?[`<b>${n}</b> a atteint son Profit Target`,b('Éval réussie','pass',q)]:[`<b>${n}</b> : Profit Target atteint, mais consistency à <b class="dn">${pct(e.v)}</b>. Encore <b>${usd(e.need,0)}</b> de profit.`,''])}});
  data.money.filter(m=>m.kind==='in'&&(m.eur==null||m.eur==='')).forEach(m=>o.push([`Payout de <b>${usd(+m.gross||0,0)}</b> du ${short(m.date)} : montant reçu à renseigner`,b('Renseigner','edit',`data-k="in" data-id="${esc(m.id)}"`)]));
  const n=noInv().length;if(n)o.push([pl(n,'dépense')+' sans facture',b('Voir','go','data-v="documents"')]);return o}
 const todoHtml=()=>{const t=todo();return t.length?`<ul class="todo">${t.map(([a,b])=>`<li><span>${a}</span><div class="row">${b}</div></li>`).join('')}</ul>`:'<p class="mut">Tout est à jour.</p>'};
@@ -289,7 +294,7 @@ const addMenu=()=>{const n=(k,l)=>`<button type="button" data-act="new" data-k="
 /* carte d'un compte : l'essentiel, le reste dans « Détails » */
 function accCard(a,open,n){const c=acct(a),R=a.rules,m=cost(a),q=`data-acc="${esc(a.id)}"`,ev=a.stage==='eval',par=a.parent&&byId(a.parent),r=ev?null:ready(a,c),on=R.dllOn&&R.dll>0,dh=on?c.days.filter(x=>x[1]<=-R.dll).length:0,live=a.status==='active',K=[];
  const kr=(l,v,x='')=>K.push(`<div class="kr"><span>${l}</span><span>${v}${x?`<small>${x}</small>`:''}</span></div>`),wm=+R.dayMin||0,wn=(ev?c.days.map(x=>x[1]):c.cyc).filter(x=>x>0&&x>=wm).length,crit=wm?`à ${usd(wm,0)} ou plus`:'en profit',cons=(ok,v,need,l)=>kr(`Consistency (${nf(l)} %)`,`<span class="${v==null?'':ok?'up':'dn'}">${v==null?'–':pct(v)}</span>`,v==null?'':`<span class="${ok?'up':'dn'}">${ok?'respectée':'encore '+usd(need,0)+' de profit'}</span>`);
- kr('Plancher',usd(c.fl,0),c.locked?'bloqué':'');if(ev&&R.target)kr('Profit Target',usd(+a.size+ +R.target,0),live?`<span class="${tone(c.p)}">${usd(c.p)}</span> sur ${usd(R.target,0)}`:'');else kr('PnL net',`<span class="${tone(c.p)}">${usd(c.p)}</span>`);
+ kr('Plancher',usd(c.fl,0),c.locked?'bloqué':live&&c.next?`${usd(c.next,0)} après la clôture`:'');if(ev&&R.target)kr('Profit Target',usd(c.goal,0),(live?`<span class="${tone(c.p)}">${usd(c.p)}</span> sur ${usd(c.goal-a.size,0)}`:'')+(c.goal>c.base?`<br>${usd(R.target,0)} au départ, relevé par la consistency`:''));else kr('PnL net',`<span class="${tone(c.p)}">${usd(c.p)}</span>`);
  if(dlab(a)==='winning')kr('Winning Days',R.days&&!ev?`<span class="${wn>=R.days?'up':''}">${wn}</span> / ${R.days}`:wn,`${ev?'journées':'ce cycle,'} ${crit}`);else kr('Trading Days',c.days.length,!ev&&R.days?`winning : ${wn}/${R.days} ${crit}`:'');
  kr('Daily Loss Limit',on?usd(R.dll,0):'aucune',dh?`touchée ${dh} fois`:'');if(ev&&R.econs){const e=econs(a,c);cons(e.ok,e.v,e.need,R.econs)}
  if(r){const cy=sum(c.cyc),cb=Math.max(0,...c.cyc);if(R.cons)cons(cy>0&&cb/cy<=R.cons/100+1e-9,cy>0?cb/cy:null,Math.ceil(cb/(R.cons/100)-cy),R.cons);if(live)kr('Payout',r.ok?`<span class="up">${usd(r.mx,0)}</span>`:'pas encore',r.ok?'maximum estimé':`cycle ${usd(cy)}${R.goal?' / '+usd(R.goal,0):''}`)}
